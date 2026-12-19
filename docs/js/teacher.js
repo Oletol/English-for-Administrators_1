@@ -4,17 +4,17 @@ import {
   auth, db, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, orderBy,
   writeBatch, arrayUnion, arrayRemove, serverTimestamp, deleteField,
-} from "./fb.js?v=20261219a";
-import { COURSE_TITLE } from "./firebase-config.js?v=20261219a";
+} from "./fb.js?v=20261219b";
+import { COURSE_TITLE } from "./firebase-config.js?v=20261219b";
 import {
   esc, renderBlocks, renderExercise, exercisesOf, isAuto, gradeAuto, buildResult, keyText, norm,
   fmtTime, friendlyError, authFormHTML, wireAuthForm, subId, KIND_LABEL, isTeacherChecked, gradeExercise, wireFlashcards, isManual,
   isCorrect, readInput, doneMap, isTranslation, exerciseNumbers, fmtDate, todayISO, answerLabel, r2,
-} from "./common.js?v=20261219a";
-import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261219a";
-import { loadVocab, grammarCheck, vocabProfile, unitVocabulary, feedbackHTML, pairFeedbackHTML, sleep } from "./writing.js?v=20261219a";
-import "./speaking.js?v=20261219a";
-import { isWritingTask, measure, METRICS, toCSV } from "./progress.js?v=20261219a";
+} from "./common.js?v=20261219b";
+import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261219b";
+import { loadVocab, grammarCheck, vocabProfile, unitVocabulary, feedbackHTML, pairFeedbackHTML, sleep } from "./writing.js?v=20261219b";
+import "./speaking.js?v=20261219b";
+import { isWritingTask, measure, METRICS, toCSV } from "./progress.js?v=20261219b";
 
 const $ = (s) => document.querySelector(s);
 const ls = {
@@ -221,7 +221,7 @@ function render(force = false) {
   if (!force && r.unit && r.unit === T.unitId && T.unitViewKey && T.unitViewKey === unitViewKey(r)) { patchUnitStats(); return; }
   // do not re-render while the teacher is typing a mark, comment or JSON
   const a = document.activeElement;
-  if (!force && a && $("#view").contains(a) && a.matches(".g-score,.g-comment,textarea.json,input[type=text],input:not([type]),[data-item],input[type=date]")) return;
+  if (!force && a && $("#view").contains(a) && a.matches(".g-score,.g-comment,textarea.json,input[type=text],input:not([type]),[data-item],input[type=date],#test-max")) return;
   if (r.unit && r.unit !== T.unitId && T.units.some((u) => u.id === r.unit)) { setUnit(r.unit); return; }
   $("#wrap").classList.toggle("wide", !!r.tool && r.tool !== "content");
   T.unitViewKey = "";
@@ -342,7 +342,7 @@ async function downloadDocx(unitId, ver, btn) {
   try {
     const d = await loadUnitData(unitId);
     if (!d?.content) throw new Error("This unit has no content yet.");
-    const { exportUnitDocx, saveBlob } = await import("./export-docx.js?v=20261219a");
+    const { exportUnitDocx, saveBlob } = await import("./export-docx.js?v=20261219b");
     const teacher = ver === "teacher";
     const sections = d.content.sections.map((s) => ({ ...s, subtitle: (u.sections || []).find((m) => m.id === s.id)?.subtitle || s.subtitle || "" }));
     const blob = await exportUnitDocx({ courseTitle: COURSE_TITLE, unitNum: unitNum(u), unitTitle: u.title, sections,
@@ -1139,6 +1139,11 @@ document.addEventListener("click", (e) => {
     "att": () => toggleAbsent(b.dataset.date, b.dataset.uid),
     "import": () => importCourse(),
     "test-import": () => importTest(),
+    "test-max": () => guard(async () => {
+      const v = Math.max(0, Math.min(20, Math.round(Number($("#test-max").value || 0))));
+      await updateDoc(doc(db, "groups", T.gid), { [`tests.${b.dataset.key}.maxLeaves`]: v });
+      toast(v ? `The test will be submitted automatically after ${v} exits.` : "Automatic submission is off.");
+    }),
     "proc-log": () => { const id = b.dataset.uid; T.procOpen ??= new Set(); T.procOpen.has(id) ? T.procOpen.delete(id) : T.procOpen.add(id); render(true); },
     "delete-unit": () => deleteUnit(u),
     "create-group": () => createGroup(),
@@ -1460,7 +1465,8 @@ function splitTest(t, unitId) {
     keys[b.id] = r.keys; exercises.push(r.ex);
   }
   const proctor = !!t.proctoring;
-  const common = { title: t.title || "Test", minutes: Number(t.minutes), ...(proctor ? { proctor: true } : {}), ...(t.scope ? { scope: String(t.scope) } : {}) };
+  const common = { title: t.title || "Test", minutes: Number(t.minutes), ...(proctor ? { proctor: true } : {}), ...(t.scope ? { scope: String(t.scope) } : {}),
+    ...(Number(t.maxLeaves) > 0 ? { maxLeaves: Number(t.maxLeaves) } : {}) };
   return {
     content: { unitId, testId: t.id, ...common, rubric: t.rubric || "", exercises },
     keys: { ...common, keys, ...(notes.length ? { notes } : {}) },
@@ -1659,7 +1665,7 @@ async function loadTests() {
     const k = await getDoc(doc(db, "answerKeys", u.id)).catch(() => null);
     for (const [tid, t] of Object.entries(k?.exists() ? k.data().tests || {} : {})) {
       list.push({ key: `${u.id}--${tid}`, unitId: u.id, testId: tid, title: t.title, minutes: t.minutes, keys: t.keys || {},
-        proctor: !!t.proctor, scope: t.scope || "", notes: t.notes || [] });
+        proctor: !!t.proctor, scope: t.scope || "", notes: t.notes || [], maxLeaves: Number(t.maxLeaves || 0) });
     }
   }
   T.tests = list; T.testsLoaded = true; T.testsLoading = false;
@@ -1715,7 +1721,9 @@ const PROC_EV = {
   start: "started the test", "fs-on": "full screen on", "fs-exit": "left full screen", "fs-none": "full screen is not available on this device",
   hidden: "left the page (another tab or app)", back: "came back", blur: "the window lost focus", focus: "the window got focus back",
   shot: "screenshot key (Print Screen)", "shot?": "possible screenshot (screenshot shortcut)", copy: "tried to copy", paste: "tried to paste",
-  print: "tried to print", nav: "tried to open another page of the course", play: "played the recording", resize: "the window was made smaller", submit: "submitted",
+  print: "tried to print", nav: "tried to open another page of the course", reopen: "opened the test again (reload, new tab or another device)",
+  device: "opened the test on another device", split: "split screen or a floating window", unsplit: "back to the full window",
+  rotate: "turned the screen", "auto-submit": "submitted automatically: too many exits", play: "played the recording", resize: "the window was made smaller", submit: "submitted",
 };
 const fmtDur = (ms) => { const s = Math.round((ms || 0) / 1000); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
 function procCells(a) {
@@ -1723,12 +1731,17 @@ function procCells(a) {
   if (!p) return `<td></td><td></td><td></td><td></td>`;
   const n = (v) => Number(v || 0);
   const cell = (v, extra = "") => `<td class="num">${n(v) ? `<span class="pill bad">${n(v)}</span>` : `<span class="muted">0</span>`}${extra}</td>`;
+  const devs = (p.uas || []).length;
   const flags = [p.fs === false ? `<span class="pill warn" title="This browser cannot switch to full screen (usually an iPhone)">no full screen</span>` : "",
+    n(p.opens) ? `<span class="pill bad" title="The test was opened again: a reload, a new tab or another device">opened again ×${n(p.opens)}</span>` : "",
+    devs > 1 ? `<span class="pill bad" title="${esc((p.uas || []).join(" / "))}">${devs} devices</span>` : "",
+    n(p.splits) ? `<span class="pill bad" title="Split screen or a floating window (phone / tablet)">split screen ×${n(p.splits)}</span>` : "",
+    (p.log || []).some((x) => x.e === "auto-submit") ? `<span class="pill bad">auto-submitted</span>` : "",
     p.extended ? `<span class="pill warn" title="The computer has more than one screen">2 screens</span>` : "",
     p.seb ? `<span class="pill on" title="The test was taken in Safe Exam Browser">SEB</span>` : ""].join(" ");
   return cell(p.fsExits) + cell(p.hidden, n(p.hiddenMs) ? `<br><small class="muted">${fmtDur(p.hiddenMs)} away</small>` : "")
     + cell(n(p.shots) + n(p.shotSuspect), n(p.shotSuspect) ? `<br><small class="muted">${n(p.shots)} certain · ${n(p.shotSuspect)} possible</small>` : "")
-    + `<td class="num">${n(p.blurs) + n(p.clip) ? `<span class="pill warn">${n(p.blurs) + n(p.clip)}</span>` : `<span class="muted">0</span>`}${flags ? `<div>${flags}</div>` : ""}</td>`;
+    + `<td class="num">${n(p.blurs) + n(p.clip) ? `<span class="pill warn">${n(p.blurs) + n(p.clip)}</span>` : `<span class="muted">0</span>`}${flags.trim() ? `<div style="display:flex;flex-wrap:wrap;gap:4px;min-width:150px;margin-top:4px">${flags}</div>` : ""}</td>`;
 }
 function procLog(a, minutes) {
   const p = a?.proctor || {};
@@ -1739,7 +1752,7 @@ function procLog(a, minutes) {
     return `<div>${mm} · ${esc(PROC_EV[x.e] || x.e)}${x.d ? ` <span class="muted">(${fmtDur(x.d)})</span>` : ""}</div>`;
   }).join("");
   return `<div class="proc-log">${lines || `<span class="muted">No events.</span>`}</div>
-    <p class="muted" style="font-size:12.5px;margin:0">Window lost focus: ${Number(p.blurs || 0)} times (${fmtDur(p.blurMs)}) · copy / paste attempts: ${Number(p.clip || 0)} · recording played: ${Number(p.plays || 0)} times${p.ua ? ` · ${esc(p.ua)}` : ""}</p>`;
+    <p class="muted" style="font-size:12.5px;margin:0">Window lost focus: ${Number(p.blurs || 0)} times (${fmtDur(p.blurMs)}) · copy / paste attempts: ${Number(p.clip || 0)} · recording played: ${Number(p.plays || 0)} times · screen turned: ${Number(p.rotations || 0)} times · devices: ${esc((p.uas || [p.ua]).filter(Boolean).join(" / "))}</p>`;
 }
 
 function testDetail(g) {
@@ -1776,7 +1789,12 @@ function testDetail(g) {
   }).join("");
   const preview = c ? renderBlocks(c.exercises || [], (ex) => ({ key: t.keys[ex.id] || {}, readOnly: true })) : `<p class="muted">Loading…</p>`;
   const procHead = P ? `<th title="How many times the student left full-screen mode">Full screen exits</th><th title="Switched to another tab or app, or minimised the browser">Left the page</th><th title="Print Screen key or a screenshot shortcut">Screenshots</th><th title="The window lost focus without leaving the page (e.g. a second screen, a notification), copy / paste attempts">Other</th>` : "";
-  return `<div class="box"><h2 style="margin-top:0">${esc(t.title)} <span class="muted" style="font-size:16px">· ${t.minutes} minutes · group ${esc(g.name)}</span></h2>
+  const maxL = Number(g.tests?.[t.key]?.maxLeaves ?? t.maxLeaves ?? 0);
+  const limitRow = P ? `<div class="row" style="margin:6px 0 10px"><label>Submit the test automatically after
+      <input type="number" id="test-max" min="0" max="20" step="1" value="${maxL || ""}" placeholder="off" style="width:6ch"> exits from the test</label>
+      <button class="btn small" data-act="test-max" data-key="${esc(t.key)}">Save</button>
+      <span class="muted" style="font-size:13px">Leaving the page or full screen counts as one exit. Empty or 0 – no automatic submission. ${maxL ? `Now: after ${maxL}.` : "Now: off."}</span></div>` : "";
+  return `<div class="box"><h2 style="margin-top:0">${esc(t.title)} <span class="muted" style="font-size:16px">· ${t.minutes} minutes · group ${esc(g.name)}</span></h2>${limitRow}
     <p class="muted">The table updates live. “Score” is preliminary; students see it only after “Check &amp; show results”.${P ? " Red numbers are proctoring events: open <b>Log</b> to see when each one happened. They are signals for you to look into, not proof of cheating." : ""}</p>
     <div class="tscroll"><table class="t"><tr><th>Student</th><th>Status</th><th>Started</th><th>Time</th><th>Answered</th><th>Score</th><th>Released</th>${procHead}<th></th></tr>
     ${rows || `<tr><td colspan="${nCols}" class="muted">There are no students in this group yet.</td></tr>`}</table></div>
@@ -1822,10 +1840,12 @@ async function importTest() {
 
 async function openTest(key) {
   const t = T.tests.find((x) => x.key === key);
+  const g0 = group();
   await guard(async () => {
     if (!confirm(`Open “${t.title}” for the group now?\nEach student has ${t.minutes} minutes from the moment they click “Start the test”.`)) return;
     await updateDoc(doc(db, "groups", T.gid), {
-      [`tests.${key}`]: { open: true, released: false, minutes: t.minutes, title: t.title, unitId: t.unitId, openedAt: serverTimestamp(), ...(t.proctor ? { proctor: true } : {}) },
+      [`tests.${key}`]: { open: true, released: false, minutes: t.minutes, title: t.title, unitId: t.unitId, openedAt: serverTimestamp(), ...(t.proctor ? { proctor: true } : {}),
+        ...(t.maxLeaves ? { maxLeaves: Number(g0?.tests?.[key]?.maxLeaves ?? t.maxLeaves) } : g0?.tests?.[key]?.maxLeaves ? { maxLeaves: g0.tests[key].maxLeaves } : {}) },
     });
     T.testSel = key; subscribeAttempts();
     toast("The test is open. Students can see it in their sidebar.");

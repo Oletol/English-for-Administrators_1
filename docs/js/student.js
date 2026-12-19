@@ -4,15 +4,15 @@ import {
   auth, db, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
   sendPasswordResetEmail, signOut, doc, getDoc, setDoc, updateDoc, onSnapshot, collection, query, orderBy,
   serverTimestamp,
-} from "./fb.js?v=20261219a";
-import { COURSE_TITLE } from "./firebase-config.js?v=20261219a";
+} from "./fb.js?v=20261219b";
+import { COURSE_TITLE } from "./firebase-config.js?v=20261219b";
 import {
   esc, renderBlocks, readInput, fmtTime, friendlyError, authFormHTML, wireAuthForm, subId, exercisesOf, isAuto,
   isTeacherChecked, wireFlashcards, countWords, DONE, doneMap, exerciseNumbers, planTag,
-} from "./common.js?v=20261219a";
-import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261219a";
-import { feedbackHTML, pairFeedbackHTML } from "./writing.js?v=20261219a";
-import "./speaking.js?v=20261219a";
+} from "./common.js?v=20261219b";
+import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261219b";
+import { feedbackHTML, pairFeedbackHTML } from "./writing.js?v=20261219b";
+import "./speaking.js?v=20261219b";
 
 const $ = (s) => document.querySelector(s);
 const S = {
@@ -657,7 +657,7 @@ function renderTest(key) {
     content.innerHTML = head + (t.open
       ? `<div class="box"><p><b>You have ${t.minutes} minutes for this test.</b> The timer starts when you click <b>Start the test</b> and cannot be paused.</p>
          <p>Your answers are saved automatically. When the time is up, the test closes and your answers are submitted as they are.</p>
-         ${t.proctor ? procRulesHTML() : ""}
+         ${t.proctor ? procRulesHTML(key) : ""}
          <button class="btn primary" id="start-test">Start the test</button></div>`
       : `<div class="locked-msg">This test is closed.</div>`);
     $("#start-test")?.addEventListener("click", () => startTest(key));
@@ -716,7 +716,7 @@ function startTicker(key) {
 
 async function startTest(key) {
   const proctor = !!S.group?.tests?.[key]?.proctor;
-  if (proctor) { await enterFs(); S.tproc[key] = procNew(); procLog(key, "start"); procLog(key, fsAvail() ? (fsEl() ? "fs-on" : "fs-exit") : "fs-none"); }
+  if (proctor) { await enterFs(); PROC.pageStarted.add(key); S.tproc[key] = procNew(); procLog(key, "start"); procLog(key, fsAvail() ? (fsEl() ? "fs-on" : "fs-exit") : "fs-none"); }
   try {
     await setDoc(attRef(key), {
       uid: S.user.uid, groupId: S.profile.groupId, testKey: key,
@@ -763,7 +763,7 @@ async function submitTest(key, ask) {
 // full-screen exits, leaving the page (another tab / app), focus loss, screenshot keys, copy / paste attempts.
 // Browsers cannot see the operating system: a phone camera or some screenshot tools leave no trace.
 // The numbers are signals for the teacher, not proof.
-const PROC = { key: null, on: false, hiddenAt: 0, blurAt: 0, blurTimer: null, saveTimer: null, lastShot: 0, lastChord: 0, veil: null };
+const PROC = { key: null, on: false, hiddenAt: 0, blurAt: 0, blurTimer: null, saveTimer: null, lastShot: 0, lastChord: 0, veil: null, warn: null, narrow: null, pageStarted: new Set() };
 const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 const fsAvail = () => !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)
   && document.fullscreenEnabled !== false;
@@ -786,9 +786,10 @@ function shortUA() {
     : /Chrome\//.test(u) ? "Chrome" : /Safari\//.test(u) ? "Safari" : "browser";
   return `${br} · ${os}${isSEB() ? " · Safe Exam Browser" : ""}`;
 }
-const PROC_N = ["fsExits", "hidden", "hiddenMs", "blurs", "blurMs", "shots", "shotSuspect", "clip", "plays"];
+const PROC_N = ["fsExits", "hidden", "hiddenMs", "blurs", "blurMs", "shots", "shotSuspect", "clip", "plays", "leaves", "opens", "splits", "rotations"];
 function procNew() {
-  const p = { fs: fsAvail(), extended: !!(window.screen && screen.isExtended), seb: isSEB(), ua: shortUA(), log: [] };
+  const p = { fs: fsAvail(), extended: !!(window.screen && screen.isExtended), seb: isSEB(), ua: shortUA(), uas: [shortUA()],
+    touch: navigator.maxTouchPoints > 0, log: [] };
   for (const k of PROC_N) p[k] = 0;
   return p;
 }
@@ -797,6 +798,7 @@ function procMerge(local, remote) {
   if (!local) return structuredClone(remote);
   for (const k of PROC_N) local[k] = Math.max(Number(local[k] || 0), Number(remote[k] || 0));
   if ((remote.log || []).length > (local.log || []).length) local.log = structuredClone(remote.log);
+  local.uas = [...new Set([...(local.uas || []), ...(remote.uas || [])])];
   return local;
 }
 function procLog(key, e, d) {
@@ -815,14 +817,56 @@ function procEvent(e, counter, d, now = false) {
   const key = PROC.key;
   PROC.saveTimer = setTimeout(() => saveTest(key), now ? 0 : 700);
 }
-function procRulesHTML() {
+function procRulesHTML(key) {
+  const max = maxLeavesOf(key);
   return `<div class="ub" style="display:block;margin:14px 0"><b>🛡 This test is proctored.</b>
     <ul class="proc-rules">
       <li>The test opens in <b>full-screen mode</b>. Stay in it until you submit the test.</li>
       <li>Do not switch to other tabs, windows or apps, and do not take screenshots. The test cannot be copied or printed.</li>
       <li>Your teacher will see how many times you left full screen or the page, for how long, and any screenshot attempts.</li>
       <li>Close messengers and other programs before you start. On a phone, turn on Do Not Disturb.</li>
+      <li><b>On a phone or tablet:</b> do not switch to other apps, open notifications or use split screen, and do not reload the page or open the test on another device – all of this is recorded.</li>
+      ${max ? `<li><b>If you leave the test more than ${max} ${max === 1 ? "time" : "times"}, it will be submitted automatically.</b></li>` : ""}
     </ul></div>`;
+}
+const maxLeavesOf = (key) => Number(S.group?.tests?.[key]?.maxLeaves || 0);
+// after leaving the test: a warning on return, and automatic submission once the teacher's limit is passed
+function procLeft(key) {
+  const p = S.tproc[key];
+  p.leaves = Number(p.leaves || 0) + 1;
+  const max = maxLeavesOf(key);
+  if (max && p.leaves > max) {
+    procLog(key, "auto-submit");
+    procWarn(`You left the test ${p.leaves} times. The limit is ${max}, so your test has been submitted automatically with the answers you had given.`, true);
+    submitTest(key, false);
+    return;
+  }
+}
+function procWarn(text, final = false) {
+  procWarnClose();
+  const el = document.createElement("div");
+  el.className = "proc-veil proc-warn"; el.style.zIndex = 9100; el.setAttribute("translate", "no");
+  el.innerHTML = `<div class="nt-card"><h3>${final ? "The test has been submitted" : "You left the test"}</h3><p>${text}</p>
+    <button class="btn primary" type="button">${final ? "OK" : "Continue the test"}</button></div>`;
+  document.body.appendChild(el);
+  el.querySelector("button").addEventListener("click", () => { procWarnClose(); document.body.classList.remove("proc-blur"); if (PROC.on && fsAvail()) enterFs(); });
+  PROC.warn = el;
+}
+function procWarnClose() { PROC.warn?.remove(); PROC.warn = null; }
+function procReturned(key) {
+  if (!PROC.on || PROC.key !== key) return;
+  const p = S.tproc[key], max = maxLeavesOf(key), n = Number(p.leaves || 0);
+  procWarn(`This has been recorded for your teacher: ${n} ${n === 1 ? "time" : "times"} so far. The timer did not stop.`
+    + (max ? ` <b>${n >= max ? "If you leave the test once more" : `If you leave the test ${max - n + 1} more times`}, it will be submitted automatically.</b>` : ""));
+}
+// split screen or a floating window on a phone / tablet: the page becomes much narrower than the screen
+function isNarrow() {
+  if (!(navigator.maxTouchPoints > 0)) return false;   // computers: a smaller window is covered by the full-screen check
+  const sw = screen.width || 0, sh = screen.height || 0;
+  if (!sw || !sh) return false;
+  const land = window.innerWidth > window.innerHeight;
+  const full = land ? Math.max(sw, sh) : Math.min(sw, sh);
+  return window.innerWidth < full * 0.8;
 }
 function procVeil(show) {
   if (show && !PROC.veil) {
@@ -839,8 +883,18 @@ function procVeil(show) {
 function procStart(key) {
   if (PROC.on && PROC.key === key) return;
   PROC.key = key; PROC.on = true;
-  S.tproc[key] ??= procNew();
+  const p = (S.tproc[key] ??= procNew());
   if (fsAvail()) procVeil(!fsEl());
+  PROC.narrow = isNarrow();
+  // the attempt was started earlier and is opened again: a reload, a new tab or another device
+  if (!PROC.pageStarted.has(key)) {
+    PROC.pageStarted.add(key);
+    const ua = shortUA();
+    if ((p.log || []).some((x) => x.e === "start")) {
+      procEvent("reopen", "opens", 0, true);
+      if (!(p.uas || []).includes(ua)) { p.uas = [...(p.uas || []), ua]; procEvent("device", null, 0, true); }
+    }
+  }
 }
 function procStop(leaveFs) {
   if (!PROC.on) return;
@@ -866,7 +920,12 @@ document.addEventListener("webkitfullscreenchange", onFsChange);
 function onFsChange() {
   if (!PROC.on) return;
   if (fsEl()) { procEvent("fs-on"); procVeil(false); }
-  else { procEvent("fs-exit", "fsExits", 0, true); procVeil(true); }
+  else {
+    procEvent("fs-exit", "fsExits", 0, true); procVeil(true);
+    const key = PROC.key;
+    // leaving full screen by switching apps is counted once, as leaving the page
+    setTimeout(() => { if (PROC.on && !document.hidden && !PROC.hiddenAt) procLeft(key); }, 600);
+  }
 }
 document.addEventListener("visibilitychange", () => {
   if (!PROC.on) return;
@@ -874,11 +933,14 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     clearTimeout(PROC.blurTimer); PROC.blurAt = 0;   // counted as leaving the page, not as focus loss
     PROC.hiddenAt = Date.now();
+    document.body.classList.add("proc-blur");   // the app switcher shows a blurred page
     procEvent("hidden", "hidden", 0, true);
+    procLeft(PROC.key);
   } else if (PROC.hiddenAt) {
     const d = Date.now() - PROC.hiddenAt; PROC.hiddenAt = 0;
     p.hiddenMs = Number(p.hiddenMs || 0) + d;
     procEvent("back", null, d);
+    procReturned(PROC.key);
   }
 });
 window.addEventListener("blur", () => {
@@ -889,7 +951,7 @@ window.addEventListener("blur", () => {
   PROC.blurTimer = setTimeout(() => { if (!document.hidden && !document.hasFocus()) { PROC.blurAt = Date.now(); procEvent("blur", "blurs"); } }, 400);
 });
 window.addEventListener("focus", () => {
-  document.body.classList.remove("proc-blur");
+  if (!PROC.warn) document.body.classList.remove("proc-blur");
   clearTimeout(PROC.blurTimer);
   if (!PROC.on || !PROC.blurAt) return;
   const d = Date.now() - PROC.blurAt; PROC.blurAt = 0;
@@ -925,6 +987,14 @@ document.addEventListener("keyup", onShotKey, true);
 window.addEventListener("beforeprint", () => procEvent("print", "clip"));
 document.addEventListener("au-play", () => procEvent("play", "plays"));
 window.addEventListener("pagehide", () => { if (PROC.on) saveTest(PROC.key); });
+window.addEventListener("resize", () => {
+  if (!PROC.on) return;
+  const n = isNarrow();
+  if (n && PROC.narrow === false) procEvent("split", "splits", 0, true);
+  if (!n && PROC.narrow) procEvent("unsplit");
+  PROC.narrow = n;
+});
+(screen.orientation || window).addEventListener(screen.orientation ? "change" : "orientationchange", () => procEvent("rotate", "rotations"));
 
 // ------------------------------------------------------------------ the book cannot be translated by the browser
 // The page asks browsers not to translate it (translate="no", meta google notranslate). A hidden probe sentence is left

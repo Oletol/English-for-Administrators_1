@@ -10,7 +10,7 @@ const SHOTS = process.env.SHOTS || "/tmp/shots-proctor";
 mkdirSync(SHOTS, { recursive: true });
 const mock = readFileSync(new URL("./mock-fb.js", import.meta.url), "utf8");
 const courseText = readFileSync(new URL("../content-private/course.json", import.meta.url), "utf8");
-const testText = readFileSync(new URL("../content-private/tests/final-test-u1-u2.json", import.meta.url), "utf8");
+const testText = readFileSync(new URL("../content-private/final-test-units-1-3.json", import.meta.url), "utf8");
 const finalTest = JSON.parse(testText).tests[0];
 
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
@@ -57,15 +57,15 @@ await t.evaluate((c) => { document.querySelector("#test-text").value = c; }, tes
 await t.click("[data-act=test-import]");
 await t.waitForSelector("#test-import-status:has-text('Imported')");
 let d = await db(t);
-const tc = d["testContent/u2--final-u1-u2"];
+const tc = d["testContent/u3--final-u1-u3"];
 assert.ok(tc, "test content stored");
-assert.equal(tc.minutes, 80);
+assert.equal(tc.minutes, 90);
 assert.equal(tc.proctor, true);
 assert.ok(!JSON.stringify(tc).includes('"answer"'), "no keys in the student copy");
 assert.ok(!JSON.stringify(tc).includes("IRINA:"), "audio script is not sent to students");
-assert.ok(d["answerKeys/u2"].tests["final-u1-u2"].keys.L1["1"] === "A", "keys stored");
-assert.ok(d["answerKeys/u2"].exercises && Object.keys(d["answerKeys/u2"].exercises).length > 10, "unit keys kept");
-assert.ok(d["units/u2"].status !== "soon", "unit not changed");
+assert.ok(d["answerKeys/u3"].tests["final-u1-u3"].keys.L1["1"] === "A", "keys stored");
+assert.ok(d["answerKeys/u3"].exercises && Object.keys(d["answerKeys/u3"].exercises).length > 10, "unit keys kept");
+assert.ok(d["units/u3"].status !== "soon", "unit not changed");
 await t.waitForSelector('td:has-text("Final test")');
 await shot(t, "01-teacher-tests-list");
 
@@ -75,7 +75,7 @@ await t.evaluate((c) => { document.querySelector("#import-text").value = c; }, c
 await t.click("[data-act=import]");
 await t.waitForSelector("#import-status:has-text('Imported')");
 d = await db(t);
-assert.ok(d["answerKeys/u2"].tests?.["final-u1-u2"], "test keys survive a course re-import");
+assert.ok(d["answerKeys/u3"].tests?.["final-u1-u3"], "test keys survive a course re-import");
 
 // ---- student
 const s = await page("/index.html");
@@ -125,6 +125,8 @@ await s.evaluate(async () => {
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Shift", code: "ShiftLeft", metaKey: true, shiftKey: true, bubbles: true }));
   document.querySelector('[data-ex="T1"][data-item="3"]').dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true }));
 });
+await s.waitForSelector(".proc-warn");
+await s.click(".proc-warn button");
 await s.evaluate(() => { location.hash = "#u1"; });
 await s.waitForTimeout(400);
 assert.ok((await s.evaluate(() => location.hash)).startsWith("#test/"), "the student stays on the test page");
@@ -158,7 +160,7 @@ await t.waitForTimeout(800);
 d = await db(t);
 const res = Object.entries(d).find(([k]) => k.startsWith("testResults/"))[1];
 console.log("  result:", res.score, "/", res.max);
-assert.equal(res.max, 90);
+assert.equal(res.max, 111);
 assert.equal(res.score, 3);
 await s.waitForSelector(".ub-res");
 await shot(s, "06-student-result");
