@@ -195,7 +195,8 @@ service cloud.firestore {
       allow read: if isTeacher() || ownsId(aid);
 
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['uid', 'groupId', 'testKey', 'startedAt', 'updatedAt', 'answers', 'status'])
+        && request.resource.data.keys().hasOnly(['uid', 'groupId', 'testKey', 'startedAt', 'updatedAt', 'answers', 'status', 'proctor'])
+        && (!('proctor' in request.resource.data) || request.resource.data.proctor is map)
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.groupId == myGroupId()
         && aid == request.resource.data.testKey + '__' + request.auth.uid
@@ -210,8 +211,10 @@ service cloud.firestore {
         (signedIn()
           && resource.data.uid == request.auth.uid
           && resource.data.status == 'in_progress'
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answers', 'status', 'updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answers', 'status', 'updatedAt', 'proctor'])
           && request.resource.data.answers is map
+          // журнал прокторинга (выходы из полноэкранного режима, уходы со страницы, скриншоты) пишет браузер студента
+          && (!('proctor' in request.resource.data) || request.resource.data.proctor is map)
           && request.resource.data.status in ['in_progress', 'submitted']
           && request.resource.data.updatedAt == request.time
           && testOpenForMe(resource.data.testKey)

@@ -1,6 +1,6 @@
 // Общие функции: отрисовка упражнений, автопроверка, подсчёт баллов.
 // Используются и студенческой, и преподавательской страницей.
-import { metricsLine } from "./transcribe.js?v=20261106e";
+import { metricsLine } from "./transcribe.js?v=20261219a";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -528,6 +528,17 @@ function renderVideo(b) {
 }
 
 function renderAudio(b) {
+  // "plays": N – a recording for a test: no seeking, no speed change, at most N plays (the teacher has no limit)
+  if (Number(b.plays) > 0) {
+    const s = mediaSrc(b.src), max = Number(b.plays);
+    const left = isTeacherPage() ? max : Math.max(0, max - playCount(s));
+    return `<div class="audio au-limited" data-src="${s}" data-max="${max}"><div class="au-ic"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg></div><div class="au-b">
+      <div class="au-t">${esc(b.title || "Listen")}</div>
+      <div class="au-row"><button type="button" class="btn primary au-play" ${left ? "" : "disabled"}>▶ Play</button>
+        <div class="au-bar"><i></i></div><span class="au-time">0:00</span></div>
+      <div class="au-n"><b class="au-left">${isTeacherPage() ? "Teacher: no limit" : `Plays left: ${left} of ${max}`}</b>${b.note ? ` · ${esc(b.note)}` : ""}</div>
+    </div></div>`;
+  }
   return `<div class="audio"><div class="au-ic"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg></div><div class="au-b">
       <div class="au-t">${esc(b.title || "Listen")}</div>
       <audio controls preload="none" controlslist="nodownload noplaybackrate" src="${mediaSrc(b.src)}"></audio>
@@ -548,6 +559,36 @@ function itemPlayButton(src, once) {
   return `<button type="button" class="iplay ${used ? "used" : ""}" data-src="${s}" ${once ? 'data-once="1"' : ""} ${used ? "disabled" : ""}
     aria-label="Play the recording" title="${used ? "You have already listened to this recording" : "Play"}"><span class="tri"></span></button>`;
 }
+// recordings with a play limit (renderAudio with "plays"): the count is kept in this browser
+// and reported to the page by the "au-play" event (the test page saves it with the attempt)
+function playCount(src) { try { return Number(localStorage.getItem("plays:" + src) || 0); } catch { return 0; } }
+const fmtSec = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+if (typeof document !== "undefined") document.addEventListener("click", (e) => {
+  const btn = e.target.closest?.(".au-play");
+  if (!btn || btn.disabled) return;
+  const box = btn.closest(".au-limited");
+  const src = box.dataset.src, max = Number(box.dataset.max), teacher = isTeacherPage();
+  if (!teacher && playCount(src) >= max) { btn.disabled = true; return; }
+  const a = new Audio(src);
+  btn.disabled = true; btn.textContent = "Playing…";
+  const bar = box.querySelector(".au-bar i"), time = box.querySelector(".au-time"), leftEl = box.querySelector(".au-left");
+  a.ontimeupdate = () => { if (a.duration) bar.style.width = `${(a.currentTime / a.duration) * 100}%`; time.textContent = fmtSec(a.currentTime); };
+  const done = () => {
+    const left = teacher ? max : Math.max(0, max - playCount(src));
+    btn.textContent = "▶ Play"; btn.disabled = !left; bar.style.width = "0";
+    if (!teacher) leftEl.textContent = `Plays left: ${left} of ${max}`;
+  };
+  a.onended = done;
+  a.onerror = () => { done(); time.textContent = "The recording has not been added yet"; };
+  a.play().then(() => {
+    if (teacher) return;
+    const n = playCount(src) + 1;
+    try { localStorage.setItem("plays:" + src, String(n)); } catch {}
+    leftEl.textContent = `Playing: ${n} of ${max}`;
+    document.dispatchEvent(new CustomEvent("au-play", { detail: { src, n } }));
+  }).catch(() => done());
+});
+
 let curAudio = null, curBtn = null;
 if (typeof document !== "undefined") document.addEventListener("click", (e) => {
   const b = e.target.closest?.(".iplay");

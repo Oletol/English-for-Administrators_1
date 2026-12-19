@@ -4,15 +4,15 @@ import {
   auth, db, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
   sendPasswordResetEmail, signOut, doc, getDoc, setDoc, updateDoc, onSnapshot, collection, query, orderBy,
   serverTimestamp,
-} from "./fb.js?v=20261106e";
-import { COURSE_TITLE } from "./firebase-config.js?v=20261106e";
+} from "./fb.js?v=20261219a";
+import { COURSE_TITLE } from "./firebase-config.js?v=20261219a";
 import {
   esc, renderBlocks, readInput, fmtTime, friendlyError, authFormHTML, wireAuthForm, subId, exercisesOf, isAuto,
   isTeacherChecked, wireFlashcards, countWords, DONE, doneMap, exerciseNumbers, planTag,
-} from "./common.js?v=20261106e";
-import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261106e";
-import { feedbackHTML, pairFeedbackHTML } from "./writing.js?v=20261106e";
-import "./speaking.js?v=20261106e";
+} from "./common.js?v=20261219a";
+import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261219a";
+import { feedbackHTML, pairFeedbackHTML } from "./writing.js?v=20261219a";
+import "./speaking.js?v=20261219a";
 
 const $ = (s) => document.querySelector(s);
 const S = {
@@ -24,7 +24,7 @@ const S = {
   exr: {},       // unitId -> results of exercises the teacher has checked one by one
   exrVer: 0,
   // timed tests: testKey -> attempt | null, content | null, result | null, local answers
-  att: {}, attUnsub: {}, tcontent: {}, tres: {}, tresUnsub: {}, tdraft: {},
+  att: {}, attUnsub: {}, tcontent: {}, tres: {}, tresUnsub: {}, tdraft: {}, tproc: {},
   unsub: [], unitUnsub: {}, resultUnsub: {},
   registering: false,
 };
@@ -182,6 +182,7 @@ function route() {
   return { unit: unit || null, section: section || null };
 }
 window.addEventListener("hashchange", async () => {
+  if (procHoldRoute()) return;
   const keep = pendingScroll;
   await flushSave(); renderNav(); renderMain();
   if (!keep) window.scrollTo(0, 0);
@@ -221,6 +222,7 @@ function renderMain() {
   if (!S.user || !S.group) return;
   const r = route();
   if (r.unit === "test") { renderTest(r.section); return; }
+  procStop(false);
   const unit = S.units.find((u) => u.id === r.unit);
   const content = $("#content");
   content.dataset.test = "";
@@ -610,6 +612,7 @@ function ensureAttempt(key) {
     const a = snap.exists() ? snap.data({ serverTimestamps: "estimate" }) : null;
     S.att[key] = a;
     if (a && S.tdraft[key] === undefined) S.tdraft[key] = structuredClone(a.answers || {});
+    if (a?.proctor) S.tproc[key] = procMerge(S.tproc[key], a.proctor);
     if (a && S.tcontent[key] === undefined && !snap.metadata.hasPendingWrites) loadTestContent(key);
     renderNav(); renderMain();
   }, () => { S.att[key] = null; renderMain(); });
@@ -654,6 +657,7 @@ function renderTest(key) {
     content.innerHTML = head + (t.open
       ? `<div class="box"><p><b>You have ${t.minutes} minutes for this test.</b> The timer starts when you click <b>Start the test</b> and cannot be paused.</p>
          <p>Your answers are saved automatically. When the time is up, the test closes and your answers are submitted as they are.</p>
+         ${t.proctor ? procRulesHTML() : ""}
          <button class="btn primary" id="start-test">Start the test</button></div>`
       : `<div class="locked-msg">This test is closed.</div>`);
     $("#start-test")?.addEventListener("click", () => startTest(key));
@@ -681,6 +685,7 @@ function renderTest(key) {
     + (readOnly ? "" : `<div class="row" style="margin-top:24px"><button class="btn primary" id="submit-test">Submit the test</button></div>`);
   $("#submit-test")?.addEventListener("click", () => submitTest(key, true));
   renderTestBar(key, readOnly, res);
+  if (!readOnly && t.proctor) procStart(key); else procStop(a.status === "submitted" || timeUp);
   if (!readOnly && timeUp === false) startTicker(key);
   if (timeUp && a.status !== "submitted") submitTest(key, false);
 }
@@ -691,7 +696,7 @@ function renderTestBar(key, readOnly, res) {
   if (t.released) html = res ? `<div class="ub ub-res"><b>Your result: ${res.score} / ${res.max}</b><span>${esc(t.title)}</span></div>`
                              : `<div class="ub">Results are available, but you did not answer this test.</div>`;
   else if (readOnly) html = `<div class="ub ub-sub">✓ Your answers have been submitted. Your teacher will show the results.</div>`;
-  else html = `<div class="ub" style="position:sticky;top:64px;z-index:5"><span id="save-state" class="muted">Your answers are saved automatically</span>
+  else html = `<div class="ub" style="position:sticky;top:64px;z-index:5"><span id="save-state" class="muted">Your answers are saved automatically</span>${t.proctor ? `<span class="muted" title="Leaving full screen or the page and screenshots are recorded">🛡 Proctored</span>` : ""}
       <b id="test-timer" style="font-family:var(--mono);font-size:18px">${fmtLeft(deadlineOf(key) - Date.now())}</b></div>`;
   $("#unit-bar").innerHTML = html;
 }
@@ -710,10 +715,13 @@ function startTicker(key) {
 }
 
 async function startTest(key) {
+  const proctor = !!S.group?.tests?.[key]?.proctor;
+  if (proctor) { await enterFs(); S.tproc[key] = procNew(); procLog(key, "start"); procLog(key, fsAvail() ? (fsEl() ? "fs-on" : "fs-exit") : "fs-none"); }
   try {
     await setDoc(attRef(key), {
       uid: S.user.uid, groupId: S.profile.groupId, testKey: key,
       startedAt: serverTimestamp(), updatedAt: serverTimestamp(), answers: {}, status: "in_progress",
+      ...(proctor ? { proctor: S.tproc[key] } : {}),
     });
   } catch (e) { alert(friendlyError(e)); }
 }
@@ -731,6 +739,7 @@ function onTestAnswer(el) {
 }
 async function saveTest(key, status) {
   const data = { answers: S.tdraft[key] || {}, updatedAt: serverTimestamp() };
+  if (S.tproc[key]) data.proctor = S.tproc[key];
   if (status) data.status = status;
   setSaveState("Saving…");
   try { await updateDoc(attRef(key), data); setSaveState("✓ Saved " + fmtTime(new Date())); return true; }
@@ -742,10 +751,180 @@ async function submitTest(key, ask) {
   if (ask && !confirm("Submit the test now? You will not be able to change your answers.")) return;
   submitting = true;
   clearTimeout(testTimer);
+  if (S.tproc[key]) procLog(key, "submit");
   await saveTest(key, "submitted");
   submitting = false;
+  procStop(true);
   renderMain();
 }
+
+// ------------------------------------------------------------------ proctoring (tests with "proctoring": true)
+// While a proctored test is in progress the page asks for full screen and records, with the attempt:
+// full-screen exits, leaving the page (another tab / app), focus loss, screenshot keys, copy / paste attempts.
+// Browsers cannot see the operating system: a phone camera or some screenshot tools leave no trace.
+// The numbers are signals for the teacher, not proof.
+const PROC = { key: null, on: false, hiddenAt: 0, blurAt: 0, blurTimer: null, saveTimer: null, lastShot: 0, lastChord: 0, veil: null };
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+const fsAvail = () => !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen)
+  && document.fullscreenEnabled !== false;
+async function enterFs() {
+  const el = document.documentElement;
+  const f = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!f || fsEl()) return;
+  try { await f.call(el, { navigationUI: "hide" }); } catch {}
+}
+function exitFs() {
+  const f = document.exitFullscreen || document.webkitExitFullscreen;
+  if (fsEl() && f) try { f.call(document); } catch {}
+}
+const isSEB = () => !!window.SafeExamBrowser || /\bSEB\b/i.test(navigator.userAgent);
+function shortUA() {
+  const u = navigator.userAgent;
+  const os = /iPhone/.test(u) ? "iPhone" : /iPad|Macintosh.*Mobile/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1) ? "iPad"
+    : /Android/.test(u) ? "Android" : /Windows/.test(u) ? "Windows" : /Mac OS X/.test(u) ? "Mac" : /CrOS/.test(u) ? "ChromeOS" : /Linux/.test(u) ? "Linux" : "?";
+  const br = /YaBrowser/.test(u) ? "Yandex" : /Edg\//.test(u) ? "Edge" : /OPR\//.test(u) ? "Opera" : /Firefox\//.test(u) ? "Firefox"
+    : /Chrome\//.test(u) ? "Chrome" : /Safari\//.test(u) ? "Safari" : "browser";
+  return `${br} · ${os}${isSEB() ? " · Safe Exam Browser" : ""}`;
+}
+const PROC_N = ["fsExits", "hidden", "hiddenMs", "blurs", "blurMs", "shots", "shotSuspect", "clip", "plays"];
+function procNew() {
+  const p = { fs: fsAvail(), extended: !!(window.screen && screen.isExtended), seb: isSEB(), ua: shortUA(), log: [] };
+  for (const k of PROC_N) p[k] = 0;
+  return p;
+}
+// the same attempt open in two tabs: keep the larger numbers and the longer log
+function procMerge(local, remote) {
+  if (!local) return structuredClone(remote);
+  for (const k of PROC_N) local[k] = Math.max(Number(local[k] || 0), Number(remote[k] || 0));
+  if ((remote.log || []).length > (local.log || []).length) local.log = structuredClone(remote.log);
+  return local;
+}
+function procLog(key, e, d) {
+  const p = S.tproc[key];
+  if (!p) return;
+  p.log.push(d ? { t: Date.now(), e, d: Math.round(d) } : { t: Date.now(), e });
+  if (p.log.length > 300) p.log.splice(0, p.log.length - 300);
+}
+function procEvent(e, counter, d, now = false) {
+  if (!PROC.on) return;
+  const p = S.tproc[PROC.key];
+  if (!p) return;
+  if (counter) p[counter] = Number(p[counter] || 0) + 1;
+  procLog(PROC.key, e, d);
+  clearTimeout(PROC.saveTimer);
+  const key = PROC.key;
+  PROC.saveTimer = setTimeout(() => saveTest(key), now ? 0 : 700);
+}
+function procRulesHTML() {
+  return `<div class="ub" style="display:block;margin:14px 0"><b>🛡 This test is proctored.</b>
+    <ul class="proc-rules">
+      <li>The test opens in <b>full-screen mode</b>. Stay in it until you submit the test.</li>
+      <li>Do not switch to other tabs, windows or apps, and do not take screenshots. The test cannot be copied or printed.</li>
+      <li>Your teacher will see how many times you left full screen or the page, for how long, and any screenshot attempts.</li>
+      <li>Close messengers and other programs before you start. On a phone, turn on Do Not Disturb.</li>
+    </ul></div>`;
+}
+function procVeil(show) {
+  if (show && !PROC.veil) {
+    const el = document.createElement("div");
+    el.className = "proc-veil"; el.setAttribute("translate", "no");
+    el.innerHTML = `<div class="nt-card"><h3>Return to full screen</h3>
+      <p>This test must be taken in full-screen mode. Leaving full screen has been recorded for your teacher. The timer is still running.</p>
+      <button class="btn primary" type="button" id="proc-fs">Return to the test</button></div>`;
+    document.body.appendChild(el);
+    el.querySelector("#proc-fs").addEventListener("click", () => enterFs());
+    PROC.veil = el;
+  } else if (!show && PROC.veil) { PROC.veil.remove(); PROC.veil = null; }
+}
+function procStart(key) {
+  if (PROC.on && PROC.key === key) return;
+  PROC.key = key; PROC.on = true;
+  S.tproc[key] ??= procNew();
+  if (fsAvail()) procVeil(!fsEl());
+}
+function procStop(leaveFs) {
+  if (!PROC.on) return;
+  PROC.on = false; clearTimeout(PROC.blurTimer);
+  procVeil(false); document.body.classList.remove("proc-blur");
+  if (leaveFs) exitFs();
+}
+// while a proctored test runs, the student stays on the test page (no looking things up in the units)
+function procHoldRoute() {
+  if (!PROC.on) return false;
+  const r = route();
+  if (r.unit === "test" && r.section === PROC.key) return false;
+  procEvent("nav", "hidden");
+  history.replaceState(null, "", `#test/${PROC.key}`);
+  const el = document.createElement("div");
+  el.className = "toast"; el.textContent = "Please finish and submit the test first.";
+  document.body.appendChild(el); setTimeout(() => el.remove(), 2500);
+  return true;
+}
+
+document.addEventListener("fullscreenchange", onFsChange);
+document.addEventListener("webkitfullscreenchange", onFsChange);
+function onFsChange() {
+  if (!PROC.on) return;
+  if (fsEl()) { procEvent("fs-on"); procVeil(false); }
+  else { procEvent("fs-exit", "fsExits", 0, true); procVeil(true); }
+}
+document.addEventListener("visibilitychange", () => {
+  if (!PROC.on) return;
+  const p = S.tproc[PROC.key];
+  if (document.hidden) {
+    clearTimeout(PROC.blurTimer); PROC.blurAt = 0;   // counted as leaving the page, not as focus loss
+    PROC.hiddenAt = Date.now();
+    procEvent("hidden", "hidden", 0, true);
+  } else if (PROC.hiddenAt) {
+    const d = Date.now() - PROC.hiddenAt; PROC.hiddenAt = 0;
+    p.hiddenMs = Number(p.hiddenMs || 0) + d;
+    procEvent("back", null, d);
+  }
+});
+window.addEventListener("blur", () => {
+  if (!PROC.on) return;
+  document.body.classList.add("proc-blur");   // a screenshot taken after this shows a blurred page
+  clearTimeout(PROC.blurTimer);
+  // switching tabs fires blur and then visibilitychange: wait a moment to count it only once
+  PROC.blurTimer = setTimeout(() => { if (!document.hidden && !document.hasFocus()) { PROC.blurAt = Date.now(); procEvent("blur", "blurs"); } }, 400);
+});
+window.addEventListener("focus", () => {
+  document.body.classList.remove("proc-blur");
+  clearTimeout(PROC.blurTimer);
+  if (!PROC.on || !PROC.blurAt) return;
+  const d = Date.now() - PROC.blurAt; PROC.blurAt = 0;
+  const p = S.tproc[PROC.key];
+  p.blurMs = Number(p.blurMs || 0) + d;
+  procEvent("focus", null, d);
+});
+// Screenshot keys. Windows: Print Screen (the browser usually sees only keyup), Win+Shift+S;
+// macOS: Cmd+Shift+3/4/5 – the system often takes these keys before the browser, so holding
+// Cmd/Win + Shift together is counted as a possible screenshot.
+function onShotKey(e) {
+  if (!PROC.on) return;
+  const now = Date.now();
+  if (e.key === "PrintScreen" || e.code === "PrintScreen") {
+    if (now - PROC.lastShot < 800) return;
+    PROC.lastShot = now;
+    procEvent("shot", "shots", 0, true);
+    try { navigator.clipboard?.writeText("Screenshots are not allowed during the test.").catch(() => {}); } catch {}
+    return;
+  }
+  if (e.type !== "keydown") return;
+  const chord = e.metaKey && e.shiftKey;
+  const shotKey = /^(Digit[3456]|KeyS)$/.test(e.code) || ["Meta", "OS", "Shift"].includes(e.key);
+  if (chord && shotKey && now - PROC.lastChord > 2000) { PROC.lastChord = now; procEvent("shot?", "shotSuspect", 0, true); }
+}
+document.addEventListener("keydown", onShotKey, true);
+document.addEventListener("keyup", onShotKey, true);
+["copy", "cut", "paste"].forEach((ev) => document.addEventListener(ev, (e) => {
+  if (!PROC.on) return;
+  e.preventDefault();
+  procEvent(ev === "paste" ? "paste" : "copy", "clip");
+}, true));
+window.addEventListener("beforeprint", () => procEvent("print", "clip"));
+document.addEventListener("au-play", () => procEvent("play", "plays"));
+window.addEventListener("pagehide", () => { if (PROC.on) saveTest(PROC.key); });
 
 // ------------------------------------------------------------------ the book cannot be translated by the browser
 // The page asks browsers not to translate it (translate="no", meta google notranslate). A hidden probe sentence is left

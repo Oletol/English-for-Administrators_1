@@ -4,17 +4,17 @@ import {
   auth, db, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, orderBy,
   writeBatch, arrayUnion, arrayRemove, serverTimestamp, deleteField,
-} from "./fb.js?v=20261106e";
-import { COURSE_TITLE } from "./firebase-config.js?v=20261106e";
+} from "./fb.js?v=20261219a";
+import { COURSE_TITLE } from "./firebase-config.js?v=20261219a";
 import {
   esc, renderBlocks, renderExercise, exercisesOf, isAuto, gradeAuto, buildResult, keyText, norm,
   fmtTime, friendlyError, authFormHTML, wireAuthForm, subId, KIND_LABEL, isTeacherChecked, gradeExercise, wireFlashcards, isManual,
   isCorrect, readInput, doneMap, isTranslation, exerciseNumbers, fmtDate, todayISO, answerLabel, r2,
-} from "./common.js?v=20261106e";
-import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261106e";
-import { loadVocab, grammarCheck, vocabProfile, unitVocabulary, feedbackHTML, pairFeedbackHTML, sleep } from "./writing.js?v=20261106e";
-import "./speaking.js?v=20261106e";
-import { isWritingTask, measure, METRICS, toCSV } from "./progress.js?v=20261106e";
+} from "./common.js?v=20261219a";
+import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261219a";
+import { loadVocab, grammarCheck, vocabProfile, unitVocabulary, feedbackHTML, pairFeedbackHTML, sleep } from "./writing.js?v=20261219a";
+import "./speaking.js?v=20261219a";
+import { isWritingTask, measure, METRICS, toCSV } from "./progress.js?v=20261219a";
 
 const $ = (s) => document.querySelector(s);
 const ls = {
@@ -342,7 +342,7 @@ async function downloadDocx(unitId, ver, btn) {
   try {
     const d = await loadUnitData(unitId);
     if (!d?.content) throw new Error("This unit has no content yet.");
-    const { exportUnitDocx, saveBlob } = await import("./export-docx.js?v=20261106e");
+    const { exportUnitDocx, saveBlob } = await import("./export-docx.js?v=20261219a");
     const teacher = ver === "teacher";
     const sections = d.content.sections.map((s) => ({ ...s, subtitle: (u.sections || []).find((m) => m.id === s.id)?.subtitle || s.subtitle || "" }));
     const blob = await exportUnitDocx({ courseTitle: COURSE_TITLE, unitNum: unitNum(u), unitTitle: u.title, sections,
@@ -1080,6 +1080,10 @@ document.addEventListener("change", (e) => {
     const f = e.target.files[0];
     if (f) f.text().then((t) => { $("#import-text").value = t; });
   }
+  if (e.target.id === "test-file") {
+    const f = e.target.files[0];
+    if (f) f.text().then((t) => { $("#test-text").value = t; });
+  }
 });
 
 document.addEventListener("click", (e) => {
@@ -1134,6 +1138,8 @@ document.addEventListener("click", (e) => {
     "lesson-del": () => deleteLesson(b.dataset.date),
     "att": () => toggleAbsent(b.dataset.date, b.dataset.uid),
     "import": () => importCourse(),
+    "test-import": () => importTest(),
+    "proc-log": () => { const id = b.dataset.uid; T.procOpen ??= new Set(); T.procOpen.has(id) ? T.procOpen.delete(id) : T.procOpen.add(id); render(true); },
     "delete-unit": () => deleteUnit(u),
     "create-group": () => createGroup(),
     "load-users": () => loadAllUsers(),
@@ -1436,6 +1442,32 @@ function stripExercise(b, seen, where) {
   return { ex: { ...b, type: "exercise", items }, keys };
 }
 
+// One timed test: questions for students (testContent) and keys for the teacher (answerKeys.tests).
+// Besides exercises, a test may contain "html", "audio" and "image(s)" blocks (texts to read, recordings);
+// "teacher-note" blocks (e.g. the audio script) stay with the keys and are never sent to students.
+const TEST_BLOCKS = new Set(["html", "audio", "image", "images"]);
+function splitTest(t, unitId) {
+  if (!t.id || !/^[A-Za-z0-9_-]+$/.test(t.id)) throw new Error(`Unit ${unitId}: test with a missing or invalid id “${t.id}”`);
+  if (!(Number(t.minutes) > 0)) throw new Error(`Test ${t.id}: set "minutes" (the time limit)`);
+  const seen = new Set(), keys = {}, notes = [], exercises = [];
+  for (const b of t.exercises || t.blocks || []) {
+    if (b.type === "teacher-note") { notes.push(b.html || ""); continue; }
+    if (b.type && b.type !== "exercise") {
+      if (!TEST_BLOCKS.has(b.type)) throw new Error(`Test ${t.id}: block type “${b.type}” cannot be used in a test (exercise | html | audio | image | teacher-note)`);
+      exercises.push(b); continue;
+    }
+    const r = stripExercise(b, seen, `${unitId}, test ${t.id}`);
+    keys[b.id] = r.keys; exercises.push(r.ex);
+  }
+  const proctor = !!t.proctoring;
+  const common = { title: t.title || "Test", minutes: Number(t.minutes), ...(proctor ? { proctor: true } : {}), ...(t.scope ? { scope: String(t.scope) } : {}) };
+  return {
+    content: { unitId, testId: t.id, ...common, rubric: t.rubric || "", exercises },
+    keys: { ...common, keys, ...(notes.length ? { notes } : {}) },
+  };
+}
+const isTestEx = (b) => b.type === "exercise";
+
 function splitUnit(u) {
   if (!u.id || !/^[A-Za-z0-9_-]+$/.test(u.id)) throw new Error(`Invalid unit id “${u.id}” (use Latin letters, digits, - and _)`);
   if (!u.title) throw new Error(`Unit ${u.id} has no title`);
@@ -1450,10 +1482,8 @@ function splitUnit(u) {
   for (const t of u.tests || []) {
     if (!t.id || !/^[A-Za-z0-9_-]+$/.test(t.id) || tests[t.id]) throw new Error(`Unit ${u.id}: test with a missing or repeated id “${t.id}”`);
     if (!(Number(t.minutes) > 0)) throw new Error(`Test ${t.id}: set "minutes" (the time limit)`);
-    const seenT = new Set(), keysT = {};
-    const exercises = (t.exercises || []).map((b) => { const r = stripExercise(b, seenT, `${u.id}, test ${t.id}`); keysT[b.id] = r.keys; return r.ex; });
-    tests[t.id] = { unitId: u.id, testId: t.id, title: t.title || "Test", minutes: Number(t.minutes), rubric: t.rubric || "", exercises };
-    testKeys[t.id] = { title: t.title || "Test", minutes: Number(t.minutes), keys: keysT };
+    const r = splitTest(t, u.id);
+    tests[t.id] = r.content; testKeys[t.id] = r.keys;
   }
   if (!hasContent) return { meta, tests, keys: Object.keys(tests).length ? { exercises: {}, notes: {}, tests: testKeys } : null };
   const keys = {}, notes = {}, seen = new Set();
@@ -1490,12 +1520,18 @@ async function importCourse() {
     try { json = JSON.parse(raw); } catch (e) { throw new Error("The JSON has an error: " + e.message); }
     const list = json.units || [json];
     const parts = list.map(splitUnit);          // validate everything first
+    // tests imported on their own (Tests → Import a test) are kept when the unit is imported again
+    const oldKeys = await Promise.all(list.map((u) => getDoc(doc(db, "answerKeys", u.id)).then((d) => (d.exists() ? d.data() : null)).catch(() => null)));
     const batch = writeBatch(db);
     parts.forEach((p, i) => {
       const id = list[i].id;
       batch.set(doc(db, "units", id), p.meta);
       if (p.content) batch.set(doc(db, "unitContent", id), p.content);
-      if (p.keys) batch.set(doc(db, "answerKeys", id), p.keys);
+      const keptTests = oldKeys[i]?.tests || {};
+      if (p.keys || Object.keys(keptTests).length) {
+        const k = p.keys || { exercises: oldKeys[i]?.exercises || {}, notes: oldKeys[i]?.notes || {} };
+        batch.set(doc(db, "answerKeys", id), { ...k, tests: { ...keptTests, ...(k.tests || {}) } });
+      }
       for (const [tid, t] of Object.entries(p.tests || {})) batch.set(doc(db, "testContent", `${id}--${tid}`), t);
     });
     await batch.commit();
@@ -1622,7 +1658,8 @@ async function loadTests() {
   for (const u of T.units) {
     const k = await getDoc(doc(db, "answerKeys", u.id)).catch(() => null);
     for (const [tid, t] of Object.entries(k?.exists() ? k.data().tests || {} : {})) {
-      list.push({ key: `${u.id}--${tid}`, unitId: u.id, testId: tid, title: t.title, minutes: t.minutes, keys: t.keys || {} });
+      list.push({ key: `${u.id}--${tid}`, unitId: u.id, testId: tid, title: t.title, minutes: t.minutes, keys: t.keys || {},
+        proctor: !!t.proctor, scope: t.scope || "", notes: t.notes || [] });
     }
   }
   T.tests = list; T.testsLoaded = true; T.testsLoading = false;
@@ -1649,7 +1686,7 @@ function viewTests() {
   const head = pageHead("Teaching tools", "Tests", "Timed tests stay hidden from students until you open them for a group.");
   if (!g) return head + `<div class="box">First create a group in <a href="#tools/groups">Groups &amp; students</a>.</div>`;
   if (!T.testsLoaded) { loadTests(); return head + `<p class="muted">Loading…</p>`; }
-  if (!T.tests.length) return head + `<div class="box">There are no tests in the course yet. Tests are added to a unit in the course file (<code>"tests"</code>) and imported in <a href="#tools/content">Course content</a>.</div>`;
+  if (!T.tests.length) return head + `<div class="box">There are no tests in the course yet. Import a test file below, or add <code>"tests"</code> to a unit in the course file and import it in <a href="#tools/content">Course content</a>.</div>` + testImportBox();
   if (T.testSel) subscribeAttempts();
   const rows = T.tests.map((t) => {
     const cfg = g.tests?.[t.key];
@@ -1658,7 +1695,7 @@ function viewTests() {
       : cfg?.open ? `<span class="pill warn">open now</span>`
       : cfg ? `<span class="pill off">closed</span>` : `<span class="pill off">hidden</span>`;
     return `<tr class="${T.testSel === t.key ? "sel" : ""}">
-      <td><b>${esc(t.title)}</b><br><small class="muted">Unit ${u ? unitNum(u) : esc(t.unitId)}</small></td>
+      <td><b>${esc(t.title)}</b><br><small class="muted">${t.scope ? esc(t.scope) : `Unit ${u ? unitNum(u) : esc(t.unitId)}`}${t.proctor ? " · 🛡 proctored" : ""}</small></td>
       <td class="num">${t.minutes} min</td>
       <td>${status}</td>
       <td class="row">
@@ -1670,7 +1707,39 @@ function viewTests() {
       </td></tr>`;
   }).join("");
   return head + `<table class="t"><tr><th>Test</th><th>Time</th><th>Group ${esc(g.name)}</th><th></th></tr>${rows}</table>
-    ${T.testSel ? testDetail(g) : ""}`;
+    ${T.testSel ? testDetail(g) : ""}${testImportBox()}`;
+}
+
+// what the proctoring recorded for one attempt (see student.js, "proctoring")
+const PROC_EV = {
+  start: "started the test", "fs-on": "full screen on", "fs-exit": "left full screen", "fs-none": "full screen is not available on this device",
+  hidden: "left the page (another tab or app)", back: "came back", blur: "the window lost focus", focus: "the window got focus back",
+  shot: "screenshot key (Print Screen)", "shot?": "possible screenshot (screenshot shortcut)", copy: "tried to copy", paste: "tried to paste",
+  print: "tried to print", nav: "tried to open another page of the course", play: "played the recording", resize: "the window was made smaller", submit: "submitted",
+};
+const fmtDur = (ms) => { const s = Math.round((ms || 0) / 1000); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
+function procCells(a) {
+  const p = a?.proctor;
+  if (!p) return `<td></td><td></td><td></td><td></td>`;
+  const n = (v) => Number(v || 0);
+  const cell = (v, extra = "") => `<td class="num">${n(v) ? `<span class="pill bad">${n(v)}</span>` : `<span class="muted">0</span>`}${extra}</td>`;
+  const flags = [p.fs === false ? `<span class="pill warn" title="This browser cannot switch to full screen (usually an iPhone)">no full screen</span>` : "",
+    p.extended ? `<span class="pill warn" title="The computer has more than one screen">2 screens</span>` : "",
+    p.seb ? `<span class="pill on" title="The test was taken in Safe Exam Browser">SEB</span>` : ""].join(" ");
+  return cell(p.fsExits) + cell(p.hidden, n(p.hiddenMs) ? `<br><small class="muted">${fmtDur(p.hiddenMs)} away</small>` : "")
+    + cell(n(p.shots) + n(p.shotSuspect), n(p.shotSuspect) ? `<br><small class="muted">${n(p.shots)} certain · ${n(p.shotSuspect)} possible</small>` : "")
+    + `<td class="num">${n(p.blurs) + n(p.clip) ? `<span class="pill warn">${n(p.blurs) + n(p.clip)}</span>` : `<span class="muted">0</span>`}${flags ? `<div>${flags}</div>` : ""}</td>`;
+}
+function procLog(a, minutes) {
+  const p = a?.proctor || {};
+  const start = a?.startedAt?.toMillis?.() || 0;
+  const lines = (p.log || []).map((x) => {
+    const at = start ? Math.max(0, x.t - start) : 0;
+    const mm = `${String(Math.floor(at / 60000)).padStart(2, "0")}:${String(Math.floor((at % 60000) / 1000)).padStart(2, "0")}`;
+    return `<div>${mm} · ${esc(PROC_EV[x.e] || x.e)}${x.d ? ` <span class="muted">(${fmtDur(x.d)})</span>` : ""}</div>`;
+  }).join("");
+  return `<div class="proc-log">${lines || `<span class="muted">No events.</span>`}</div>
+    <p class="muted" style="font-size:12.5px;margin:0">Window lost focus: ${Number(p.blurs || 0)} times (${fmtDur(p.blurMs)}) · copy / paste attempts: ${Number(p.clip || 0)} · recording played: ${Number(p.plays || 0)} times${p.ua ? ` · ${esc(p.ua)}` : ""}</p>`;
 }
 
 function testDetail(g) {
@@ -1679,6 +1748,8 @@ function testDetail(g) {
   if (!t) return "";
   const byUid = Object.fromEntries((T.attempts || []).map((a) => [a.uid, a]));
   const now = Date.now();
+  const P = t.proctor || (T.attempts || []).some((a) => a.proctor);
+  const nCols = P ? 12 : 8;
   const rows = T.students.map((st) => {
     const a = byUid[st.uid], r = T.testRes?.[st.uid];
     let status = `<span class="pill off">not started</span>`, time = "";
@@ -1691,20 +1762,62 @@ function testDetail(g) {
     let prelim = "";
     if (a && c) {
       let sc = 0, mx = 0;
-      for (const ex of c.exercises || []) { const gr = gradeExercise(ex, a.answers?.[ex.id], t.keys[ex.id]); if (isAuto(ex)) { sc += gr.score; mx += gr.max; } }
+      for (const ex of (c.exercises || []).filter(isTestEx)) { const gr = gradeExercise(ex, a.answers?.[ex.id], t.keys[ex.id]); if (isAuto(ex)) { sc += gr.score; mx += gr.max; } }
       prelim = `${sc} / ${mx}`;
     }
     const answered = a ? Object.values(a.answers || {}).reduce((n, ex) => n + Object.values(ex).filter((v) => String(v).trim()).length, 0) : 0;
+    const open = T.procOpen?.has(st.uid);
     return `<tr><td><b>${esc(st.name)}</b></td><td>${status}</td><td>${a ? fmtTime(a.startedAt) : ""}</td><td>${time}</td>
       <td class="num">${a ? answered : ""}</td><td class="num">${prelim}</td><td class="num">${r ? `<b>${r.score} / ${r.max}</b>` : ""}</td>
-      <td>${a ? `<button class="btn small" data-act="test-reset" data-uid="${esc(st.uid)}">Allow a new attempt</button>` : ""}</td></tr>`;
+      ${P ? procCells(a) : ""}
+      <td class="row">${a && P ? `<button class="btn small" data-act="proc-log" data-uid="${esc(st.uid)}">${open ? "Hide log" : "Log"}</button>` : ""}
+        ${a ? `<button class="btn small" data-act="test-reset" data-uid="${esc(st.uid)}">Allow a new attempt</button>` : ""}</td></tr>
+      ${open && a ? `<tr><td></td><td colspan="${nCols - 1}">${procLog(a, t.minutes)}</td></tr>` : ""}`;
   }).join("");
   const preview = c ? renderBlocks(c.exercises || [], (ex) => ({ key: t.keys[ex.id] || {}, readOnly: true })) : `<p class="muted">Loading…</p>`;
+  const procHead = P ? `<th title="How many times the student left full-screen mode">Full screen exits</th><th title="Switched to another tab or app, or minimised the browser">Left the page</th><th title="Print Screen key or a screenshot shortcut">Screenshots</th><th title="The window lost focus without leaving the page (e.g. a second screen, a notification), copy / paste attempts">Other</th>` : "";
   return `<div class="box"><h2 style="margin-top:0">${esc(t.title)} <span class="muted" style="font-size:16px">· ${t.minutes} minutes · group ${esc(g.name)}</span></h2>
-    <p class="muted">The table updates live. “Score” is preliminary; students see it only after “Check &amp; show results”.</p>
-    <table class="t"><tr><th>Student</th><th>Status</th><th>Started</th><th>Time</th><th>Answered</th><th>Score</th><th>Released</th><th></th></tr>
-    ${rows || `<tr><td colspan="8" class="muted">There are no students in this group yet.</td></tr>`}</table>
+    <p class="muted">The table updates live. “Score” is preliminary; students see it only after “Check &amp; show results”.${P ? " Red numbers are proctoring events: open <b>Log</b> to see when each one happened. They are signals for you to look into, not proof of cheating." : ""}</p>
+    <div class="tscroll"><table class="t"><tr><th>Student</th><th>Status</th><th>Started</th><th>Time</th><th>Answered</th><th>Score</th><th>Released</th>${procHead}<th></th></tr>
+    ${rows || `<tr><td colspan="${nCols}" class="muted">There are no students in this group yet.</td></tr>`}</table></div>
+    ${t.notes?.length ? `<details><summary>Teaching notes and audio script</summary>${t.notes.map((h) => `<div class="tnote"><div class="tn-b">${h}</div></div>`).join("")}</details>` : ""}
     <details><summary>Questions with keys</summary>${preview}</details></div>`;
+}
+
+function testImportBox() {
+  const opts = T.units.map((u) => `<option value="${esc(u.id)}">Unit ${esc(unitNum(u))} · ${esc(u.title)}</option>`).join("");
+  return `<details class="box" ${T.tests.length && !T.testImportStatus ? "" : "open"}><summary><b>Import a test from JSON</b></summary>
+    <p class="muted">A test file adds or replaces one test and does not change the units or the students' answers. The file looks like
+    <code>{"unit": "u1", "tests": [{"id": "final", "title": "…", "minutes": 80, "proctoring": true, "exercises": [ … ]}]}</code>.
+    If the file has no <code>"unit"</code>, the test is attached to the unit chosen here. Keys are removed from the questions and stored separately.</p>
+    <div class="row"><input type="file" id="test-file" accept=".json,application/json">
+      <label>Attach to <select id="test-unit">${opts}</select></label></div>
+    <textarea class="json" id="test-text" placeholder='{"unit":"u1","tests":[{"id":"final","title":"Final test","minutes":80,"exercises":[…]}]}'></textarea>
+    <div class="row"><button class="btn primary" data-act="test-import">Import the test</button><span id="test-import-status" class="muted">${T.testImportStatus || ""}</span></div>
+  </details>`;
+}
+
+async function importTest() {
+  await guard(async () => {
+    const raw = $("#test-text").value.trim();
+    if (!raw) throw new Error("Paste the test JSON or choose a file.");
+    let json;
+    try { json = JSON.parse(raw); } catch (e) { throw new Error("The JSON has an error: " + e.message); }
+    const unitId = json.unit || $("#test-unit")?.value;
+    if (!T.units.some((u) => u.id === unitId)) throw new Error(`There is no unit “${unitId}” in the course. Import the course first or change "unit".`);
+    const list = json.tests || (json.id ? [json] : []);
+    if (!list.length) throw new Error('The file has no tests: add "tests": [ … ].');
+    const parts = list.map((t) => ({ id: t.id, ...splitTest(t, unitId) }));
+    const batch = writeBatch(db);
+    for (const p of parts) batch.set(doc(db, "testContent", `${unitId}--${p.id}`), p.content);
+    batch.set(doc(db, "answerKeys", unitId), { tests: Object.fromEntries(parts.map((p) => [p.id, p.keys])) }, { merge: true });
+    await batch.commit();
+    const n = parts.reduce((m, p) => m + Object.values(p.keys.keys).reduce((k, ex) => k + Object.keys(ex).length, 0), 0);
+    T.testImportStatus = `<b style="color:var(--ok)">✓ Imported at ${fmtTime(new Date())}:</b> ${parts.map((p) => esc(p.content.title)).join(", ")} · ${n} questions with keys`;
+    T.testContent = {}; T.testsLoaded = false; attKey = "";
+    toast("The test has been imported. Open it for a group when you are ready.");
+    render(true);
+  });
 }
 
 async function openTest(key) {
@@ -1712,7 +1825,7 @@ async function openTest(key) {
   await guard(async () => {
     if (!confirm(`Open “${t.title}” for the group now?\nEach student has ${t.minutes} minutes from the moment they click “Start the test”.`)) return;
     await updateDoc(doc(db, "groups", T.gid), {
-      [`tests.${key}`]: { open: true, released: false, minutes: t.minutes, title: t.title, unitId: t.unitId, openedAt: serverTimestamp() },
+      [`tests.${key}`]: { open: true, released: false, minutes: t.minutes, title: t.title, unitId: t.unitId, openedAt: serverTimestamp(), ...(t.proctor ? { proctor: true } : {}) },
     });
     T.testSel = key; subscribeAttempts();
     toast("The test is open. Students can see it in their sidebar.");
@@ -1728,7 +1841,7 @@ async function releaseTest(key) {
     let batch = writeBatch(db), n = 0;
     for (const a of atts) {
       const items = {}; let score = 0, max = 0;
-      for (const ex of c.exercises || []) {
+      for (const ex of (c.exercises || []).filter(isTestEx)) {
         if (!isAuto(ex)) continue;
         const gr = gradeExercise(ex, a.answers?.[ex.id], t.keys[ex.id]);
         if (!T.showCorrect) for (const it of Object.values(gr.items)) delete it.correct;

@@ -624,3 +624,21 @@ textarea.open-answer.transcript{background:#fbfaf6;cursor:default}
 .pair-fb{margin:10px 18px 14px;padding:10px 14px;border:1px dashed var(--teal);border-radius:var(--r2);background:#f4faf9}
 .pair-fb .pair-note{margin:0 0 6px;font-size:13.5px;color:var(--ink2)}
 .pair-sel{font:inherit;font-size:13.5px;padding:3px 6px;border:1px solid var(--line);border-radius:7px;background:#fff;max-width:260px}
+
+/* recordings with a play limit (tests) */
+.au-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.au-bar{flex:1;min-width:120px;max-width:320px;height:6px;border-radius:3px;background:#e4dcef;overflow:hidden}
+.au-bar i{display:block;height:100%;width:0;background:var(--plum);transition:width .25s linear}
+.au-time{font-family:var(--mono);font-size:13px;color:var(--mut)}
+
+/* proctoring during a test */
+.proc-veil{position:fixed;inset:0;z-index:9000;background:#16233f;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}
+.proc-veil .nt-card{max-width:500px;background:var(--navy2);border-radius:16px;padding:26px 28px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.proc-veil h3{color:#fff;font-size:21px;margin:0 0 10px}
+.proc-veil p{color:rgba(255,255,255,.85);font-size:15px;margin:0 0 14px}
+body.proc-blur #content,body.proc-blur #unit-bar{filter:blur(14px);pointer-events:none;user-select:none}
+.proc-rules{margin:10px 0 14px 18px;padding:0}
+.proc-rules li{margin:4px 0}
+.pill.bad{background:#f6dcd6;color:#8c2f1f}
+.proc-log{font-family:var(--mono);font-size:12.5px;max-height:260px;overflow:auto;background:#faf8f4;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:6px 0 10px}
+.proc-log div{white-space:nowrap}

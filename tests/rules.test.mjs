@@ -215,3 +215,13 @@ test('результаты контрольной видны только пос
   await assertSucceeds(getDoc(doc(as(A), 'testResults', `${KEY}__${A}`)));
 });
 
+test('журнал прокторинга пишется вместе с ответами; после сдачи — нельзя', async () => {
+  await openTest();
+  const ref = doc(as(A), 'testAttempts', `${KEY}__${A}`);
+  const p0 = { fs: true, fsExits: 0, hidden: 0, shots: 0, log: [] };
+  await assertSucceeds(setDoc(ref, { ...attempt(A), proctor: p0 }));
+  await assertSucceeds(updateDoc(ref, { proctor: { ...p0, fsExits: 1, log: [{ t: 1, e: 'fs-exit' }] }, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { proctor: 'nothing happened', updatedAt: serverTimestamp() }));
+  await assertSucceeds(updateDoc(ref, { status: 'submitted', updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { proctor: p0, updatedAt: serverTimestamp() }));
+});
