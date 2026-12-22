@@ -4,15 +4,15 @@ import {
   auth, db, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
   sendPasswordResetEmail, signOut, doc, getDoc, setDoc, updateDoc, onSnapshot, collection, query, orderBy,
   serverTimestamp,
-} from "./fb.js?v=20261219b";
-import { COURSE_TITLE } from "./firebase-config.js?v=20261219b";
+} from "./fb.js?v=20261222a";
+import { COURSE_TITLE } from "./firebase-config.js?v=20261222a";
 import {
   esc, renderBlocks, readInput, fmtTime, friendlyError, authFormHTML, wireAuthForm, subId, exercisesOf, isAuto,
   isTeacherChecked, wireFlashcards, countWords, DONE, doneMap, exerciseNumbers, planTag,
-} from "./common.js?v=20261219b";
-import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261219b";
-import { feedbackHTML, pairFeedbackHTML } from "./writing.js?v=20261219b";
-import "./speaking.js?v=20261219b";
+} from "./common.js?v=20261222a";
+import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261222a";
+import { feedbackHTML, pairFeedbackHTML } from "./writing.js?v=20261222a";
+import "./speaking.js?v=20261222a";
 
 const $ = (s) => document.querySelector(s);
 const S = {
@@ -717,14 +717,21 @@ function startTicker(key) {
 async function startTest(key) {
   const proctor = !!S.group?.tests?.[key]?.proctor;
   if (proctor) { await enterFs(); PROC.pageStarted.add(key); S.tproc[key] = procNew(); procLog(key, "start"); procLog(key, fsAvail() ? (fsEl() ? "fs-on" : "fs-exit") : "fs-none"); }
+  const base = { uid: S.user.uid, groupId: S.profile.groupId, testKey: key,
+    startedAt: serverTimestamp(), updatedAt: serverTimestamp(), answers: {}, status: "in_progress" };
   try {
-    await setDoc(attRef(key), {
-      uid: S.user.uid, groupId: S.profile.groupId, testKey: key,
-      startedAt: serverTimestamp(), updatedAt: serverTimestamp(), answers: {}, status: "in_progress",
-      ...(proctor ? { proctor: S.tproc[key] } : {}),
-    });
-  } catch (e) { alert(friendlyError(e)); }
+    await setDoc(attRef(key), proctor ? { ...base, proctor: S.tproc[key] } : base);
+  } catch (e) {
+    // The database rules may be older than this code and not accept the proctoring log ("proctor").
+    // The test must still start: try again without it; the teacher sees a warning in Tests.
+    if (proctor && isDenied(e)) {
+      PROC.noField = true;
+      try { await setDoc(attRef(key), base); return; } catch (e2) { e = e2; }
+    }
+    alert(friendlyError(e));
+  }
 }
+const isDenied = (e) => /permission/i.test(String(e?.code || e?.message || ""));
 
 let testTimer = null;
 function onTestAnswer(el) {
@@ -739,11 +746,18 @@ function onTestAnswer(el) {
 }
 async function saveTest(key, status) {
   const data = { answers: S.tdraft[key] || {}, updatedAt: serverTimestamp() };
-  if (S.tproc[key]) data.proctor = S.tproc[key];
+  if (S.tproc[key] && !PROC.noField) data.proctor = S.tproc[key];
   if (status) data.status = status;
   setSaveState("Saving…");
   try { await updateDoc(attRef(key), data); setSaveState("✓ Saved " + fmtTime(new Date())); return true; }
-  catch (e) { setSaveState("⚠ Not saved: the time may be over."); return false; }
+  catch (e) {
+    // old database rules without "proctor": save the answers anyway
+    if (data.proctor && isDenied(e)) {
+      PROC.noField = true; delete data.proctor;
+      try { await updateDoc(attRef(key), data); setSaveState("✓ Saved " + fmtTime(new Date())); return true; } catch {}
+    }
+    setSaveState("⚠ Not saved: the time may be over."); return false;
+  }
 }
 let submitting = false;
 async function submitTest(key, ask) {

@@ -8,7 +8,12 @@ import assert from "node:assert/strict";
 const BASE = "http://127.0.0.1:5055";
 const SHOTS = process.env.SHOTS || "/tmp/shots-proctor-mobile";
 mkdirSync(SHOTS, { recursive: true });
-const mock = readFileSync(new URL("./mock-fb.js", import.meta.url), "utf8");
+let mock = readFileSync(new URL("./mock-fb.js", import.meta.url), "utf8");
+// OLD_RULES=1: the database refuses the proctoring log, as Firebase does when its rules are older than the code.
+// The test must still start and save the answers; the teacher sees a warning.
+const OLD = !!process.env.OLD_RULES;
+if (OLD) for (const fn of ["setDoc", "updateDoc"]) mock = mock.replace(`export async function ${fn}(ref, data`,
+  `export async function ${fn}(ref, data, ...rest) { if (ref.path.startsWith("testAttempts/") && data && "proctor" in data) { const e = new Error("Missing or insufficient permissions."); e.code = "permission-denied"; throw e; } return _${fn}(ref, data, ...rest); }\nasync function _${fn}(ref, data`);
 const courseText = readFileSync(new URL("../content-private/course.json", import.meta.url), "utf8");
 const testText = readFileSync(new URL("../content-private/final-test-units-1-3.json", import.meta.url), "utf8");
 const finalTest = JSON.parse(testText).tests[0];
@@ -98,6 +103,20 @@ await s.click("#start-test");
 await s.waitForSelector("#ex-L1");
 assert.equal(await s.locator(".proc-veil:not(.proc-warn)").count(), 0, "no full-screen veil on iPhone");
 await s.click('[data-ex="L1"][data-item="1"][value="A"]');
+if (OLD) {
+  step("old database rules: the test runs, answers are saved, the teacher is warned");
+  await s.waitForTimeout(1500);
+  const dd = await db(s);
+  const a0 = Object.entries(dd).find(([k]) => k.startsWith("testAttempts/"))[1];
+  assert.equal(a0.status, "in_progress");
+  assert.equal(a0.answers.L1["1"], "A", "answers saved without the proctoring log");
+  assert.ok(!a0.proctor);
+  await t.waitForSelector("text=Proctoring data is not being saved", { timeout: 8000 });
+  await shot(t, "00-teacher-old-rules-warning");
+  if (errors.length) { console.log("Page errors:", errors); process.exitCode = 1; } else console.log("OK: old rules – the test still works");
+  await browser.close();
+  process.exit();
+}
 
 const away = (ms) => s.evaluate(async (ms) => {
   const setHidden = (v) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => v }); document.dispatchEvent(new Event("visibilitychange")); };

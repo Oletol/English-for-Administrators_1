@@ -4,17 +4,17 @@ import {
   auth, db, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, orderBy,
   writeBatch, arrayUnion, arrayRemove, serverTimestamp, deleteField,
-} from "./fb.js?v=20261219b";
-import { COURSE_TITLE } from "./firebase-config.js?v=20261219b";
+} from "./fb.js?v=20261222a";
+import { COURSE_TITLE } from "./firebase-config.js?v=20261222a";
 import {
   esc, renderBlocks, renderExercise, exercisesOf, isAuto, gradeAuto, buildResult, keyText, norm,
   fmtTime, friendlyError, authFormHTML, wireAuthForm, subId, KIND_LABEL, isTeacherChecked, gradeExercise, wireFlashcards, isManual,
   isCorrect, readInput, doneMap, isTranslation, exerciseNumbers, fmtDate, todayISO, answerLabel, r2,
-} from "./common.js?v=20261219b";
-import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261219b";
-import { loadVocab, grammarCheck, vocabProfile, unitVocabulary, feedbackHTML, pairFeedbackHTML, sleep } from "./writing.js?v=20261219b";
-import "./speaking.js?v=20261219b";
-import { isWritingTask, measure, METRICS, toCSV } from "./progress.js?v=20261219b";
+} from "./common.js?v=20261222a";
+import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261222a";
+import { loadVocab, grammarCheck, vocabProfile, unitVocabulary, feedbackHTML, pairFeedbackHTML, sleep } from "./writing.js?v=20261222a";
+import "./speaking.js?v=20261222a";
+import { isWritingTask, measure, METRICS, toCSV } from "./progress.js?v=20261222a";
 
 const $ = (s) => document.querySelector(s);
 const ls = {
@@ -342,7 +342,7 @@ async function downloadDocx(unitId, ver, btn) {
   try {
     const d = await loadUnitData(unitId);
     if (!d?.content) throw new Error("This unit has no content yet.");
-    const { exportUnitDocx, saveBlob } = await import("./export-docx.js?v=20261219b");
+    const { exportUnitDocx, saveBlob } = await import("./export-docx.js?v=20261222a");
     const teacher = ver === "teacher";
     const sections = d.content.sections.map((s) => ({ ...s, subtitle: (u.sections || []).find((m) => m.id === s.id)?.subtitle || s.subtitle || "" }));
     const blob = await exportUnitDocx({ courseTitle: COURSE_TITLE, unitNum: unitNum(u), unitTitle: u.title, sections,
@@ -1795,6 +1795,10 @@ function testDetail(g) {
       <button class="btn small" data-act="test-max" data-key="${esc(t.key)}">Save</button>
       <span class="muted" style="font-size:13px">Leaving the page or full screen counts as one exit. Empty or 0 – no automatic submission. ${maxL ? `Now: after ${maxL}.` : "Now: off."}</span></div>` : "";
   return `<div class="box"><h2 style="margin-top:0">${esc(t.title)} <span class="muted" style="font-size:16px">· ${t.minutes} minutes · group ${esc(g.name)}</span></h2>${limitRow}
+    ${t.proctor && (T.attempts || []).some((a) => !a.proctor) ? `<div class="ub" style="display:block;background:#f6dcd6;border-color:#e8b9ad;margin:8px 0">
+      <b>⚠ Proctoring data is not being saved for some students.</b> The database rules in Firebase are older than the course code.
+      Open the Firebase console → Firestore Database → <b>Rules</b>, replace everything with the contents of <code>firestore.rules</code> and click <b>Publish</b>.
+      The test itself works; only the proctoring numbers are missing.</div>` : ""}
     <p class="muted">The table updates live. “Score” is preliminary; students see it only after “Check &amp; show results”.${P ? " Red numbers are proctoring events: open <b>Log</b> to see when each one happened. They are signals for you to look into, not proof of cheating." : ""}</p>
     <div class="tscroll"><table class="t"><tr><th>Student</th><th>Status</th><th>Started</th><th>Time</th><th>Answered</th><th>Score</th><th>Released</th>${procHead}<th></th></tr>
     ${rows || `<tr><td colspan="${nCols}" class="muted">There are no students in this group yet.</td></tr>`}</table></div>
