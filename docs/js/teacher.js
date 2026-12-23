@@ -4,17 +4,17 @@ import {
   auth, db, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, orderBy,
   writeBatch, arrayUnion, arrayRemove, serverTimestamp, deleteField,
-} from "./fb.js?v=20261222b";
-import { COURSE_TITLE } from "./firebase-config.js?v=20261222b";
+} from "./fb.js?v=20261223a";
+import { COURSE_TITLE } from "./firebase-config.js?v=20261223a";
 import {
   esc, renderBlocks, renderExercise, exercisesOf, isAuto, gradeAuto, buildResult, keyText, norm,
   fmtTime, friendlyError, authFormHTML, wireAuthForm, subId, KIND_LABEL, isTeacherChecked, gradeExercise, wireFlashcards, isManual,
   isCorrect, readInput, doneMap, isTranslation, exerciseNumbers, fmtDate, todayISO, answerLabel, r2,
-} from "./common.js?v=20261222b";
-import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261222b";
-import { loadVocab, grammarCheck, vocabProfile, unitVocabulary, feedbackHTML, pairFeedbackHTML, sleep } from "./writing.js?v=20261222b";
-import "./speaking.js?v=20261222b";
-import { isWritingTask, measure, METRICS, toCSV } from "./progress.js?v=20261222b";
+} from "./common.js?v=20261223a";
+import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261223a";
+import { loadVocab, grammarCheck, vocabProfile, unitVocabulary, feedbackHTML, pairFeedbackHTML, sleep } from "./writing.js?v=20261223a";
+import "./speaking.js?v=20261223a";
+import { isWritingTask, measure, METRICS, toCSV } from "./progress.js?v=20261223a";
 
 const $ = (s) => document.querySelector(s);
 const ls = {
@@ -30,7 +30,7 @@ const T = {
   includeDrafts: false,
   groupFilter: null,
   showCorrect: ls.get("showCorrect", "1") === "1",
-  tests: [], testsLoaded: false, testSel: null, attempts: [], testRes: {}, testContent: {},
+  tests: [], testsLoaded: false, testSel: ls.get("testSel", "") || null, attempts: [], testRes: {}, testContent: {},
   unsub: [], ctxUnsub: [],
   practice: {},          // unitId -> {exId: {itemId: value}}: what the teacher types in the unit (kept in this tab only)
   mistOpen: new Set(),   // exercises whose list of students' mistakes is open
@@ -229,7 +229,18 @@ function render(force = false) {
   const tool = TOOLS.find((t) => t.id === r.tool);
   $("#crumb").innerHTML = `<b>Teaching tools</b> &middot; ${tool.title}`;
   const views = { access: viewAccess, works: viewWorks, tests: viewTests, stats: viewStats, content: viewContent, groups: viewGroups, journal: viewJournal, speaking: () => viewProgress("speaking"), writing: () => viewProgress("writing") };
-  $("#view").innerHTML = views[r.tool]();
+  keepDetails(() => { $("#view").innerHTML = views[r.tool](); });
+}
+// Live updates redraw the page: keep the "details" blocks the teacher has opened or closed as they were
+// (a block is recognised by the text of its summary).
+function keepDetails(draw) {
+  const view = $("#view");
+  const state = new Map([...view.querySelectorAll("details")].map((d) => [d.querySelector("summary")?.textContent.trim(), d.open]));
+  draw();
+  for (const d of view.querySelectorAll("details")) {
+    const k = d.querySelector("summary")?.textContent.trim();
+    if (state.has(k)) d.open = state.get(k);
+  }
 }
 
 const pageHead = (eyebrow, title, lead = "") =>
@@ -342,7 +353,7 @@ async function downloadDocx(unitId, ver, btn) {
   try {
     const d = await loadUnitData(unitId);
     if (!d?.content) throw new Error("This unit has no content yet.");
-    const { exportUnitDocx, saveBlob } = await import("./export-docx.js?v=20261222b");
+    const { exportUnitDocx, saveBlob } = await import("./export-docx.js?v=20261223a");
     const teacher = ver === "teacher";
     const sections = d.content.sections.map((s) => ({ ...s, subtitle: (u.sections || []).find((m) => m.id === s.id)?.subtitle || s.subtitle || "" }));
     const blob = await exportUnitDocx({ courseTitle: COURSE_TITLE, unitNum: unitNum(u), unitTitle: u.title, sections,
@@ -1156,7 +1167,7 @@ document.addEventListener("click", (e) => {
     }),
     "test-release": () => releaseTest(b.dataset.key),
     "test-unrelease": () => guard(async () => updateDoc(doc(db, "groups", T.gid), { [`tests.${b.dataset.key}.released`]: false })),
-    "test-select": () => { T.testSel = b.dataset.key; subscribeAttempts(); render(true); },
+    "test-select": () => { T.testSel = b.dataset.key; ls.set("testSel", T.testSel); subscribeAttempts(); render(true); },
     "test-reset": () => guard(async () => {
       if (!confirm("Delete this student's attempt so that they can take the test again?")) return;
       const id = `${T.testSel}__${b.dataset.uid}`;
@@ -1659,6 +1670,8 @@ async function createGroup() {
 // testContent/{unitId--testId} — questions; answerKeys/{unitId}.tests — keys.
 async function loadTests() {
   if (T.testsLoading) return;
+  // after a page reload the list of units arrives a moment later: wait for it instead of showing "no tests"
+  if (!T.units.length) return;
   T.testsLoading = true;
   const list = [];
   for (const u of T.units) {
@@ -1668,7 +1681,7 @@ async function loadTests() {
         proctor: !!t.proctor, scope: t.scope || "", notes: t.notes || [], maxLeaves: Number(t.maxLeaves || 0) });
     }
   }
-  T.tests = list; T.testsLoaded = true; T.testsLoading = false;
+  T.tests = list; T.testsLoaded = true; T.testsLoading = false; T.testsUnits = T.units.map((u) => u.id).join(",");
   render(true);
 }
 
@@ -1691,7 +1704,8 @@ function viewTests() {
   const g = group();
   const head = pageHead("Teaching tools", "Tests", "Timed tests stay hidden from students until you open them for a group.");
   if (!g) return head + `<div class="box">First create a group in <a href="#tools/groups">Groups &amp; students</a>.</div>`;
-  if (!T.testsLoaded) { loadTests(); return head + `<p class="muted">Loading…</p>`; }
+  if (T.testsLoaded && T.testsUnits !== T.units.map((u) => u.id).join(",")) T.testsLoaded = false;   // units changed
+  if (!T.testsLoaded) { loadTests(); return head + `<p class="muted">Loading the tests…</p>`; }
   if (!T.tests.length) return head + `<div class="box">There are no tests in the course yet. Import a test file below, or add <code>"tests"</code> to a unit in the course file and import it in <a href="#tools/content">Course content</a>.</div>` + testImportBox();
   if (T.testSel) subscribeAttempts();
   const rows = T.tests.map((t) => {
