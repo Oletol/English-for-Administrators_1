@@ -1,6 +1,6 @@
 // Общие функции: отрисовка упражнений, автопроверка, подсчёт баллов.
 // Используются и студенческой, и преподавательской страницей.
-import { metricsLine } from "./transcribe.js?v=20261222a";
+import { metricsLine } from "./transcribe.js?v=20261222b";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -570,12 +570,12 @@ if (typeof document !== "undefined") document.addEventListener("click", (e) => {
   const src = box.dataset.src, max = Number(box.dataset.max), teacher = isTeacherPage();
   if (!teacher && playCount(src) >= max) { btn.disabled = true; return; }
   const a = new Audio(src);
-  btn.disabled = true; btn.textContent = "Playing…";
+  btn.disabled = true; btn.textContent = "Playing…"; box.classList.add("playing");
   const bar = box.querySelector(".au-bar i"), time = box.querySelector(".au-time"), leftEl = box.querySelector(".au-left");
   a.ontimeupdate = () => { if (a.duration) bar.style.width = `${(a.currentTime / a.duration) * 100}%`; time.textContent = fmtSec(a.currentTime); };
   const done = () => {
     const left = teacher ? max : Math.max(0, max - playCount(src));
-    btn.textContent = "▶ Play"; btn.disabled = !left; bar.style.width = "0";
+    btn.textContent = "▶ Play"; btn.disabled = !left; bar.style.width = "0"; box.classList.remove("playing");
     if (!teacher) leftEl.textContent = `Plays left: ${left} of ${max}`;
   };
   a.onended = done;

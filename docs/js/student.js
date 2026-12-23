@@ -4,15 +4,15 @@ import {
   auth, db, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
   sendPasswordResetEmail, signOut, doc, getDoc, setDoc, updateDoc, onSnapshot, collection, query, orderBy,
   serverTimestamp,
-} from "./fb.js?v=20261222a";
-import { COURSE_TITLE } from "./firebase-config.js?v=20261222a";
+} from "./fb.js?v=20261222b";
+import { COURSE_TITLE } from "./firebase-config.js?v=20261222b";
 import {
   esc, renderBlocks, readInput, fmtTime, friendlyError, authFormHTML, wireAuthForm, subId, exercisesOf, isAuto,
   isTeacherChecked, wireFlashcards, countWords, DONE, doneMap, exerciseNumbers, planTag,
-} from "./common.js?v=20261222a";
-import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261222a";
-import { feedbackHTML, pairFeedbackHTML } from "./writing.js?v=20261222a";
-import "./speaking.js?v=20261222a";
+} from "./common.js?v=20261222b";
+import { initShell, renderUnitNav, wireUnitNav } from "./shell.js?v=20261222b";
+import { feedbackHTML, pairFeedbackHTML } from "./writing.js?v=20261222b";
+import "./speaking.js?v=20261222b";
 
 const $ = (s) => document.querySelector(s);
 const S = {
@@ -215,6 +215,8 @@ function renderNav() {
 }
 
 // ------------------------------------------------------------------ main
+const mediaPlaying = (root) => [...root.querySelectorAll("audio, video")].some((m) => !m.paused && !m.ended)
+  || !!root.querySelector(".au-limited.playing, .iplay.on");
 function setCrumb(html) { $("#crumb").innerHTML = html; }
 const unitNum = (u) => u.order || S.units.indexOf(u) + 1;
 
@@ -268,7 +270,8 @@ function renderMain() {
 
   // do not re-render while the student is typing (keeps the cursor in place)
   const active = document.activeElement;
-  if (content.dataset.view === viewKey && active?.dataset?.item && content.contains(active)) {
+  // ... or while a recording is playing (drawing the page again would stop it and make the page jump)
+  if (content.dataset.view === viewKey && ((active?.dataset?.item && content.contains(active)) || mediaPlaying(content))) {
     renderUnitBar(unit, sub, released, res);
     return;
   }
@@ -651,7 +654,7 @@ function renderTest(key) {
   const a = S.att[key];
   const head = `<header class="page-h"><div class="pe">Test</div><h2>${esc(t.title)}</h2><p class="pl">Time limit: ${t.minutes} minutes</p></header>`;
   document.title = `Test · ${t.title}`;
-  if (a === undefined) { content.innerHTML = head + `<p class="muted">Loading…</p>`; return; }
+  if (a === undefined) { content.dataset.view = ""; content.innerHTML = head + `<p class="muted">Loading…</p>`; return; }
   if (a === null) {
     content.dataset.view = ""; content.dataset.test = "";
     content.innerHTML = head + (t.open
@@ -664,15 +667,17 @@ function renderTest(key) {
     return;
   }
   const c = S.tcontent[key];
-  if (c === undefined || c === "loading") { content.innerHTML = head + `<p class="muted">Loading the test…</p>`; return; }
-  if (c === null) { content.innerHTML = head + `<div class="locked-msg">The test cannot be shown. It may have been closed by your teacher.</div>`; return; }
+  if (c === undefined || c === "loading") { content.dataset.view = ""; content.innerHTML = head + `<p class="muted">Loading the test…</p>`; return; }
+  if (c === null) { content.dataset.view = ""; content.innerHTML = head + `<div class="locked-msg">The test cannot be shown. It may have been closed by your teacher.</div>`; return; }
   const deadline = deadlineOf(key);
   const timeUp = deadline && Date.now() >= deadline;
   const readOnly = a.status === "submitted" || timeUp || !t.open;
   const res = t.released ? S.tres[key] : undefined;
   const viewKey = `test/${key}/${readOnly}/${!!res}`;
   const active = document.activeElement;
-  if (content.dataset.view === viewKey && active?.dataset?.item && content.contains(active)) { renderTestBar(key, readOnly, res); return; }
+  // the test is already on the screen: the answers are in the fields, so it is not drawn again
+  // (drawing it again would stop the recording player and make the page jump on phones)
+  if (content.dataset.view === viewKey && content.dataset.test === key) { renderTestBar(key, readOnly, res); return; }
   content.dataset.view = viewKey;
   content.dataset.test = key;
   if (readOnly && a.status !== "submitted" && !timeUp) {}  // closed by the teacher
